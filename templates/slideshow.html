@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Diashow</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font-family: sans-serif; cursor: none; }
+
+    #slide {
+      position: fixed; inset: 0;
+      background-size: contain;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-color: #000;
+      transition: opacity 0.8s ease;
+    }
+    #slide.fade { opacity: 0; }
+
+    #empty {
+      position: fixed; inset: 0; display: none;
+      flex-direction: column; align-items: center; justify-content: center; gap: 32px; color: #fff;
+    }
+    #empty h1 { font-size: clamp(1.5rem, 4vw, 3rem); font-weight: 300; letter-spacing: 2px; }
+    #empty p  { font-size: clamp(0.9rem, 2vw, 1.3rem); color: #888; }
+
+    #qrOverlay {
+      position: fixed; bottom: 40px; right: 40px;
+      background: #fff; border-radius: 16px; padding: 16px;
+      display: none; flex-direction: column; align-items: center; gap: 10px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+      z-index: 100;
+    }
+    #qrOverlay p { font-size: 0.85rem; color: #333; text-align: center; font-weight: 600; letter-spacing: 0.5px; }
+    #qrCode canvas, #qrCode img { display: block; }
+
+    #counter {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      color: rgba(255,255,255,0.35); font-size: 0.8rem; letter-spacing: 1px;
+      z-index: 50; pointer-events: none;
+    }
+
+    #hint {
+      position: fixed; top: 20px; right: 20px;
+      color: rgba(255,255,255,0.25); font-size: 0.75rem;
+      z-index: 50; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="slide" class="fade"></div>
+
+  <div id="empty">
+    <h1>Fotos hochladen</h1>
+    <p>Scanne den QR-Code und lade dein erstes Foto hoch</p>
+    <div id="emptyQr" style="background:#fff;border-radius:12px;padding:12px"></div>
+  </div>
+
+  <div id="qrOverlay">
+    <div id="qrCode"></div>
+    <p>📸 Foto hochladen</p>
+  </div>
+
+  <div id="counter"></div>
+  <div id="hint">F = Fullscreen &nbsp;|&nbsp; Q = QR-Code</div>
+
+  <script>
+    const SLIDE_DURATION = 5000;
+    const QR_SHOW_EVERY  = 5;
+    const QR_DURATION    = 7000;
+    const REFRESH_EVERY  = 30000;
+
+    let photos = [];
+    let idx = 0;
+    let slideCount = 0;
+    let qrTimer = null;
+    let slideTimer = null;
+    let qrGenerated = false;
+
+    const slideEl   = document.getElementById('slide');
+    const emptyEl   = document.getElementById('empty');
+    const counterEl = document.getElementById('counter');
+    const qrOverlay = document.getElementById('qrOverlay');
+
+    function getUploadUrl() {
+      return window.location.origin + '/upload';
+    }
+
+    function buildQR(containerId) {
+      new QRCode(document.getElementById(containerId), {
+        text: getUploadUrl(),
+        width: 180, height: 180,
+        colorDark: '#000', colorLight: '#fff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    }
+
+    function showQR() {
+      if (!qrGenerated) {
+        buildQR('qrCode');
+        qrGenerated = true;
+      }
+      qrOverlay.style.display = 'flex';
+      clearTimeout(qrTimer);
+      qrTimer = setTimeout(() => { qrOverlay.style.display = 'none'; }, QR_DURATION);
+    }
+
+    function showSlide() {
+      if (!photos.length) return;
+      const url = photos[idx % photos.length];
+
+      slideEl.classList.add('fade');
+      setTimeout(() => {
+        slideEl.style.backgroundImage = `url('${url}')`;
+        slideEl.classList.remove('fade');
+        counterEl.textContent = `${(idx % photos.length) + 1} / ${photos.length}`;
+      }, 800);
+
+      idx++;
+      slideCount++;
+      if (slideCount % QR_SHOW_EVERY === 0) showQR();
+    }
+
+    function startShow() {
+      clearInterval(slideTimer);
+      showSlide();
+      slideTimer = setInterval(showSlide, SLIDE_DURATION);
+    }
+
+    async function fetchPhotos() {
+      try {
+        const res = await fetch('/api/photos');
+        const data = await res.json();
+        const hadPhotos = photos.length > 0;
+        photos = data;
+
+        if (!photos.length) {
+          emptyEl.style.display = 'flex';
+          slideEl.style.display = 'none';
+          if (!document.getElementById('emptyQr').firstChild) buildQR('emptyQr');
+          return;
+        }
+
+        emptyEl.style.display = 'none';
+        slideEl.style.display = 'block';
+        if (!hadPhotos) { idx = 0; startShow(); }
+      } catch {}
+    }
+
+    fetchPhotos();
+    setInterval(fetchPhotos, REFRESH_EVERY);
+
+    // Keyboard
+    document.addEventListener('keydown', e => {
+      if (e.key === 'f' || e.key === 'F') {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      }
+      if (e.key === 'q' || e.key === 'Q') showQR();
+    });
+
+    // Doppelklick Fullscreen
+    document.addEventListener('dblclick', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+      else document.exitFullscreen().catch(() => {});
+    });
+
+    // Cursor nach 3s verstecken
+    let cursorTimer;
+    function resetCursor() {
+      document.body.style.cursor = 'default';
+      clearTimeout(cursorTimer);
+      cursorTimer = setTimeout(() => { document.body.style.cursor = 'none'; }, 3000);
+    }
+    document.addEventListener('mousemove', resetCursor);
+  </script>
+</body>
+</html>
